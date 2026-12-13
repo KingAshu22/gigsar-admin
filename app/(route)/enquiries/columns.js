@@ -30,10 +30,17 @@ const toggleShowStatus = async (
   location,
   eventType,
   date,
-  budget
+  budget,
+  contactName,
+  contactEmail,
+  paymentDone
 ) => {
-  try {
-    await axios.post(
+  const toastId = toast.loading("Sending enquiry to artist...");
+
+  // Send the chat/WhatsApp message and the email independently, so a failure
+  // in one never stops the other.
+  const [messageResult, emailResult] = await Promise.allSettled([
+    axios.post(
       `${process.env.NEXT_PUBLIC_API}/client-message`,
       {
         linkid,
@@ -45,9 +52,43 @@ const toggleShowStatus = async (
         _id: _id,
       },
       { withCredentials: true }
-    );
+    ),
+    axios.post("/api/enquiry-email", {
+      linkid,
+      name: contactName,
+      email: contactEmail,
+      contact,
+      eventType,
+      eventDate: date,
+      location,
+      budget,
+      premium: paymentDone,
+    }),
+  ]);
 
-    const response = await axios.post(
+  const messageSent = messageResult.status === "fulfilled";
+  const emailSent = emailResult.status === "fulfilled" && emailResult.value.data?.sent;
+
+  if (!messageSent) console.error("Error sending enquiry message:", messageResult.reason);
+  if (!emailSent) console.error("Error emailing enquiry:", emailResult.reason || emailResult.value?.data);
+
+  if (messageSent && emailSent) {
+    toast.success(`Enquiry sent to artist (email: ${emailResult.value.data.to})`, { id: toastId });
+  } else if (emailSent) {
+    toast.success(
+      `Enquiry emailed to artist (${emailResult.value.data.to}), but the WhatsApp/chat message failed`,
+      { id: toastId }
+    );
+  } else if (messageSent) {
+    const reason = emailResult.reason?.response?.data?.error || "unknown error";
+    toast.error(`Message sent, but email to artist failed: ${reason}`, { id: toastId });
+  } else {
+    toast.error("Failed to send enquiry to artist. Please try again.", { id: toastId });
+    return;
+  }
+
+  try {
+    await axios.post(
       `${process.env.NEXT_PUBLIC_API}/change-enquiry-status`,
       { _id, enquirySent: showStatus },
       { withCredentials: true }
@@ -81,6 +122,9 @@ const ShowStatus = ({
   eventType,
   date,
   budget,
+  contactName,
+  contactEmail,
+  paymentDone,
 }) => {
   const [showStatus, setShowStatus] = useState(initialStatus);
   const [showCreateClient, setShowCreateClient] = useState(false);
@@ -147,7 +191,10 @@ const ShowStatus = ({
                   location,
                   eventType,
                   date,
-                  budget
+                  budget,
+                  contactName,
+                  contactEmail,
+                  paymentDone
                 )
               }
             >
@@ -367,6 +414,9 @@ export const columns = [
         eventType,
         date,
         budget,
+        contactName,
+        contactEmail,
+        paymentDone,
       } = row.original;
       return (
         <ShowStatus
@@ -378,6 +428,9 @@ export const columns = [
           eventType={eventType}
           date={date}
           budget={budget}
+          contactName={contactName}
+          contactEmail={contactEmail}
+          paymentDone={paymentDone}
         />
       );
     },
